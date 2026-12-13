@@ -45,7 +45,7 @@ KINDS = (
 REVIEW_STATES = {"COMMENT": "COMMENTED", "APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}
 
 # GitHub re-runs only up to 30 days after the initial run; one hour less keeps host clock drift
-# and a run of exactly 30 days from sending a POST that would earn a 403 (host-wide policy HOLD).
+# and a run of exactly 30 days from sending a POST that would earn a 403 (policy HOLD).
 _RERUN_WINDOW = timedelta(days=30) - timedelta(hours=1)
 
 _PARTIAL_TEST_RE = re.compile(
@@ -657,9 +657,13 @@ def exec_rerun(transport, params: dict, config: dict):
         return None, "run comes from a fork; fork runs are never re-run or approved by the bot"
     if run.get("status") != "completed":
         return None, f"run is {run.get('status')!r}, not completed"
+    # GitHub-managed "dynamic" runs (e.g. code scanning default setup, path dynamic/...)
+    # cannot be re-run: GitHub answers 403 (T-20261212-784798790). Never send it.
+    if run.get("event") == "dynamic":
+        return None, "dynamic GitHub-managed run (e.g. code scanning default setup) cannot be re-run; not sent"
     # GitHub re-runs only up to 30 days after the initial run (docs.github.com, "Re-run
-    # workflows and jobs"). Sending the POST anyway earns a 403, which the transport must
-    # treat as a host-wide policy HOLD, so refuse locally and never send it. A missing or
+    # workflows and jobs"). Sending the POST anyway earns a 403, which the transport
+    # records as a policy HOLD, so refuse locally and never send it. A missing or
     # unreadable timestamp changes nothing: the request goes out as before.
     try:
         started = datetime.fromisoformat(str(run.get("created_at")).replace("Z", "+00:00"))

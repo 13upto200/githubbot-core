@@ -123,12 +123,17 @@ class GhCliTransport:
             except (ValueError, TypeError):
                 pass
         try:
+            method, url, _ = self._parse_api_args(args, stdin)
+            scope = f"{method} {urlsplit(url).path}"
+        except ValueError:
+            scope = None  # an unscoped 403 stays a host-wide policy HOLD
+        try:
             with self.coordinator.lock("github-com-transport"):
-                request_id = self.coordinator.begin_request(mutation)
+                request_id = self.coordinator.begin_request(mutation, scope)
                 if mutation and before_effect is not None:
                     before_effect(request_id)
                 request_attempted = True
-                response = self._invoke_once(args, stdin, env=env, generic_errors=generic_errors)
+                response = self._invoke_once(args, stdin, env=env, generic_errors=generic_errors, scope=scope)
                 if response.state_confirmed:
                     self.coordinator.finish_request(request_id)
                 else:
@@ -145,7 +150,7 @@ class GhCliTransport:
             )
             return _Response("", message, MappingProxyType({}))
 
-    def _invoke_once(self, args, stdin=None, *, env=None, generic_errors=False):
+    def _invoke_once(self, args, stdin=None, *, env=None, generic_errors=False, scope=None):
         cmd = [
             self.gh,
             "api",
@@ -217,7 +222,8 @@ class GhCliTransport:
             match = re.search(r"(?:\(HTTP |^gh: HTTP |^HTTP/[0-9.]+ )(403|429)\b", diagnostic, re.I | re.M)
             status = int(match[1]) if match else None
         rate = status == 429 or bool(re.search(r"rate[ -]+limit|abuse detection|retry-after", diagnostic, re.I))
-        rate = rate or (status == 403 and headers.get("x-ratelimit-remaining") == "0")
+        # A 403 with Retry-After is GitHub's secondary rate limit, also where no CLI diagnostic exists.
+        rate = rate or (status == 403 and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers))
         exhausted = headers.get("x-ratelimit-remaining") == "0"
         if rate or exhausted:
             seconds = 60.0
@@ -240,7 +246,16 @@ class GhCliTransport:
             if rate:
                 return response("", "GitHub rate HOLD; no automatic retry or account fallback", True)
         if status == 403:
-            self.coordinator.rate_hold(policy=True)
+            # One refused target is a rejection of that request, not of the account: it
+            # blocks only this target (plus a cooldown). A second refused target, or a 403
+            # without a derivable target, becomes the host-wide policy HOLD.
+            if self.coordinator.rate_hold(policy=True, scope=scope) == "scoped":
+                return response(
+                    "",
+                    "GitHub refused this request (HTTP 403): scoped policy HOLD for this request target only; "
+                    "a further 403 on another target holds every request; no automatic retry or account fallback",
+                    True,
+                )
             return response("", "GitHub policy HOLD; no automatic retry or account fallback", True)
         if result.returncode or (status is not None and status >= 400):
             confirmed_rejection = status in _DEFINITE_CLIENT_REJECTIONS

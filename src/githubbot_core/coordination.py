@@ -134,13 +134,16 @@ class Coordinator:
         state = self.load("github-com-rate")
         if state and (
             state.get("schema") != "githubbot-core.rate/v1"
-            or not set(state) <= {"schema", "observed", "not_before", "last_mutation", "policy_hold"}
+            or not set(state) <= {"schema", "observed", "not_before", "last_mutation", "policy_hold", "scoped_holds"}
         ):
             raise Hold("coordination rate schema invalid")
         for key in ("observed", "not_before", "last_mutation"):
             value = state.get(key, 0)
-            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            if not _timestamp(value):
                 raise Hold("coordination rate state invalid")
+        scoped = state.get("scoped_holds", {})
+        if not isinstance(scoped, dict) or not all(_scope(k) and _timestamp(v) for k, v in scoped.items()):
+            raise Hold("coordination rate state invalid")
         return state
 
     def _pending_request_locked(self):
@@ -176,7 +179,7 @@ class Coordinator:
             "read" if marker.get("read") else "write held by action journal",
         )
 
-    def _check_rate_locked(self, mutation=False):
+    def _check_rate_locked(self, mutation=False, scope=None):
         marker = self._pending_request_locked()
         if marker and self._settleable_locked(marker):
             raise Hold("request in flight or awaiting automatic settlement; nothing sent")
@@ -188,6 +191,10 @@ class Coordinator:
             raise Hold("coordination clock moved backwards")
         if state.get("policy_hold"):
             raise Hold("GitHub policy HOLD; operator inspection required")
+        if scope is not None and scope in state.get("scoped_holds", {}):
+            raise Hold(
+                "GitHub refused this request target before (HTTP 403); scoped policy HOLD; operator release required"
+            )
         deadline = state.get("not_before", 0)
         if mutation and "last_mutation" in state:
             deadline = max(deadline, state["last_mutation"] + MUTATION_INTERVAL)
@@ -199,31 +206,87 @@ class Coordinator:
             state["last_mutation"] = now
         self.save("github-com-rate", state)
 
-    def rate_hold(self, *, seconds=None, policy=False):
-        with self.lock("github-com-rate-state"):
-            return self._rate_hold_locked(seconds=seconds, policy=policy)
+    def rate_hold(self, *, seconds=None, policy=False, scope=None):
+        """Persist a cooldown or policy HOLD; returns "cooldown", "scoped" or "global".
 
-    def _rate_hold_locked(self, *, seconds=None, policy=False):
+        A policy HOLD with a request ``scope`` (one refused request target, e.g.
+        ``POST /repos/o/r/actions/runs/1/rerun``) blocks only that target plus a
+        shared cooldown. Without a scope, or when another target is already held,
+        it becomes the host-wide policy HOLD: a second refusal is no longer a
+        single-action rejection.
+        """
+        with self.lock("github-com-rate-state"):
+            return self._rate_hold_locked(seconds=seconds, policy=policy, scope=scope)
+
+    def _rate_hold_locked(self, *, seconds=None, policy=False, scope=None):
         state = self._rate_state_locked()
         state["schema"] = "githubbot-core.rate/v1"
         now = self.clock()
         state["observed"] = max(now, state.get("observed", 0))
-        if policy:
+        held = state.get("scoped_holds", {})
+        if policy and (not _scope(scope) or held):
             state["policy_hold"] = True
-        else:
-            state["not_before"] = max(state.get("not_before", 0), now + max(60, seconds or 0))
+        if policy and _scope(scope):
+            state["scoped_holds"] = {**held, scope: now}
+        if not policy or _scope(scope):
+            state["not_before"] = max(state.get("not_before", 0), now + max(_SETTLE_SECONDS, seconds or 0))
         self.save("github-com-rate", state)
         if self._rate_state_locked() != state:
             raise Hold("rate HOLD persistence unconfirmed")
+        return "global" if state.get("policy_hold") else "scoped" if policy else "cooldown"
 
-    def begin_request(self, mutation=False):
+    def holds(self):
+        """Read-only view of the policy HOLDs an operator may release, bound by a digest."""
+        with self.lock("github-com-rate-state"):
+            return _hold_view(self._rate_state_locked())
+
+    def release_holds(self, expected_sha256, reason, actor):
+        """Explicit offline operator release of policy and scoped HOLDs.
+
+        Bound to the exact inspected HOLD set (``holds()["hold_sha256"]``), so a HOLD
+        that appeared after the inspection is never released unseen. The audit record
+        (reason, actor, released HOLDs) is appended durably *before* the state changes;
+        without it nothing is released. Cooldowns, request markers and action
+        journals stay untouched, and no request is sent or retried.
+        """
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+            raise Hold("a release needs a non-empty reason of at most 2000 characters")
+        with self.lock("github-com-transport"):
+            with self.lock("github-com-rate-state"):
+                state = self._rate_state_locked()
+                view = _hold_view(state)
+                if not view["policy_hold"] and not view["scoped_holds"]:
+                    raise Hold("no policy HOLD to release")
+                if view["hold_sha256"] != expected_sha256:
+                    raise Hold("HOLD state changed since inspection; nothing released")
+                record = {
+                    "schema": "githubbot-core.hold-release/v1",
+                    "at": self.clock(),
+                    "actor": str(actor),
+                    "reason": reason.strip(),
+                    "released": view,
+                }
+                log = self.root / "hold-releases.jsonl"
+                _regular(log)
+                with open(log, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                state.pop("policy_hold", None)
+                state.pop("scoped_holds", None)
+                self.save("github-com-rate", state)
+                if self._rate_state_locked() != state:
+                    raise Hold("HOLD release persistence unconfirmed")
+                return record
+
+    def begin_request(self, mutation=False, scope=None):
         """Caller holds transport lock; durable marker must precede any request."""
         with self.lock("github-com-rate-state"):
             stale = self._pending_request_locked()
             if stale and self._settleable_locked(stale):
                 # We hold the transport lock, so its request is over (or its process died).
                 self._settle_locked(stale)
-            self._check_rate_locked(mutation)
+            self._check_rate_locked(mutation, scope)
             request_id = uuid.uuid4().hex
             marker = {"schema": "githubbot-core.request/v1", "id": request_id, "status": "inflight"}
             if not mutation:
@@ -299,6 +362,24 @@ class Coordinator:
     @staticmethod
     def action_key(action_id):
         return "action-" + hashlib.sha256(action_id.encode("ascii")).hexdigest()
+
+
+def _timestamp(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def _scope(value):
+    """One request target: ``METHOD /path`` without query, as the transport derives it."""
+    return isinstance(value, str) and 0 < len(value) <= 512 and value.split(" ", 1)[0] in _METHODS and " /" in value
+
+
+_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
+
+
+def _hold_view(state):
+    view = {"policy_hold": state.get("policy_hold") is True, "scoped_holds": dict(state.get("scoped_holds", {}))}
+    canonical = json.dumps(view, sort_keys=True, separators=(",", ":"))
+    return {**view, "hold_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest()}
 
 
 def _is_action_key(value):

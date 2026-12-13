@@ -21,16 +21,17 @@ def reply(status=200, headers="", body='{"ok": true}', error=""):
 
 
 @pytest.mark.parametrize(
-    "status,headers,error,policy",
+    "status,headers,error,hold",
     [
-        (429, "Retry-After: 120\r\n", "", False),
-        (403, "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1300\r\n", "", False),
-        (403, "", "secondary rate limit", False),
-        (403, "", "Forbidden", True),
-        (429, "Retry-After: invalid\r\n", "", True),
+        (429, "Retry-After: 120\r\n", "", "cooldown"),
+        (403, "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1300\r\n", "", "cooldown"),
+        (403, "", "secondary rate limit", "cooldown"),
+        (403, "Retry-After: 120\r\n", "", "cooldown"),
+        (403, "", "Forbidden", "scoped"),
+        (429, "Retry-After: invalid\r\n", "", "policy"),
     ],
 )
-def test_shared_rate_hold_stops_next_process_transport(tmp_path, status, headers, error, policy):
+def test_shared_rate_hold_stops_next_process_transport(tmp_path, status, headers, error, hold):
     c = Coordinator(tmp_path / "rate", clock=lambda: 1000)
     calls = []
 
@@ -43,7 +44,107 @@ def test_shared_rate_hold_stops_next_process_transport(tmp_path, status, headers
     other = GhCliTransport(runner=run, coordinator=Coordinator(c.root, clock=lambda: 1001))
     assert other.get("user")[1] == "GitHub coordination HOLD; no request sent"
     assert len(calls) == 1
-    assert bool(c.load("github-com-rate").get("policy_hold")) == policy
+    state = c.load("github-com-rate")
+    assert bool(state.get("policy_hold")) == (hold == "policy")
+    assert state.get("scoped_holds", {}) == ({"GET /user": 1000} if hold == "scoped" else {})
+
+
+def rerun_403_world(tmp_path, refuse=("/rerun",)):
+    """Synthetic 403 on actions.rerun (case T-20261212-784798790); other requests succeed."""
+    now = [1000]
+    c = Coordinator(tmp_path / "scoped", clock=lambda: now[0])
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        target = cmd[cmd.index("Accept: application/vnd.github+json") + 1]
+        return reply(403, error="gh: Forbidden (HTTP 403)") if target.endswith(refuse) else reply()
+
+    return now, c, calls, GhCliTransport(runner=run, coordinator=c)
+
+
+RERUN = "repos/example-org/rpx/actions/runs/47724383647/rerun"
+
+
+def test_single_403_holds_only_its_request_target(tmp_path):
+    now, c, calls, t = rerun_403_world(tmp_path)
+    data, error = t.request("POST", RERUN)
+    assert data is None and "scoped policy HOLD" in error and len(calls) == 1
+    state = c.load("github-com-rate")
+    assert "policy_hold" not in state and state["scoped_holds"] == {"POST /" + RERUN: 1000}
+    assert t.request("POST", "repos/example-org/rpx/issues/1/comments", {"body": "x"})[1]  # shared cooldown
+    assert len(calls) == 1
+    now[0] = 1060
+    assert t.request("POST", "repos/example-org/rpx/issues/1/comments", {"body": "x"}) == ({"ok": True}, None)
+    assert t.get("repos/example-org/rpx") == ({"ok": True}, None)
+    assert len(calls) == 3
+    assert t.request("POST", RERUN)[1] == "GitHub coordination HOLD; no request sent"
+    assert len(calls) == 3
+
+
+def test_second_refused_target_escalates_to_host_wide_policy_hold(tmp_path):
+    now, c, calls, t = rerun_403_world(tmp_path, refuse=("/rerun", "/labels"))
+    t.request("POST", RERUN)
+    now[0] = 1060
+    data, error = t.request("POST", "repos/example-org/rpx/issues/1/labels", {"labels": ["bug"]})
+    assert error == "GitHub policy HOLD; no automatic retry or account fallback" and len(calls) == 2
+    assert c.load("github-com-rate")["policy_hold"] is True
+    now[0] = 10_000
+    assert t.get("user")[1] == "GitHub coordination HOLD; no request sent" and len(calls) == 2
+
+
+def test_403_without_derivable_target_stays_host_wide(tmp_path):
+    c = Coordinator(tmp_path / "unscoped", clock=lambda: 1000)
+    assert c.rate_hold(policy=True) == "global"
+    assert c.rate_hold(policy=True, scope="not a target") == "global"
+    assert c.load("github-com-rate")["policy_hold"] is True
+
+
+def test_operator_release_is_bound_to_inspection_logged_and_sends_nothing(tmp_path):
+    now, c, calls, t = rerun_403_world(tmp_path)
+    t.request("POST", RERUN)
+    view = c.holds()
+    assert view["scoped_holds"] == {"POST /" + RERUN: 1000} and not view["policy_hold"]
+    for sha, reason in ((view["hold_sha256"], " "), ("0" * 64, "operator check done")):
+        with pytest.raises(Hold):
+            c.release_holds(sha, reason, "operator@host")
+    assert c.holds() == view and not (c.root / "hold-releases.jsonl").exists()
+    record = c.release_holds(view["hold_sha256"], "dynamic CodeQL run is not re-runnable", "operator@host")
+    logged = [json.loads(line) for line in (c.root / "hold-releases.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert logged == [record] and record["released"] == view and record["actor"] == "operator@host"
+    assert record["reason"] == "dynamic CodeQL run is not re-runnable"
+    state = c.load("github-com-rate")
+    assert "scoped_holds" not in state and "policy_hold" not in state and state["not_before"] == 1060
+    assert len(calls) == 1
+    with pytest.raises(Hold, match="no policy HOLD"):
+        c.release_holds(c.holds()["hold_sha256"], "again", "operator@host")
+
+
+def test_release_refuses_a_hold_that_appeared_after_inspection(tmp_path):
+    now, c, calls, t = rerun_403_world(tmp_path, refuse=("/rerun", "/labels"))
+    t.request("POST", RERUN)
+    seen = c.holds()["hold_sha256"]
+    now[0] = 1060
+    t.request("POST", "repos/example-org/rpx/issues/1/labels", {"labels": ["bug"]})
+    with pytest.raises(Hold, match="changed since inspection"):
+        c.release_holds(seen, "only the rerun was inspected", "operator@host")
+    assert c.load("github-com-rate")["policy_hold"] is True
+
+
+def test_cli_hold_shows_then_releases_the_inspected_state(tmp_path, capsys):
+    from githubbot_core import cli
+
+    now, c, calls, t = rerun_403_world(tmp_path)
+    t.request("POST", RERUN)
+    assert cli.main(["--json", "hold"], transport=t) == 0
+    shown = json.loads(capsys.readouterr().out)["data"]
+    assert shown["scoped_holds"] == {"POST /" + RERUN: 1000}
+    assert cli.main(["hold", "--apply", "--reason", "checked"], transport=t) == 2
+    argv = ["--json", "hold", "--apply", "--reason", "checked", "--expect-hold", shown["hold_sha256"]]
+    capsys.readouterr()
+    assert cli.main(argv, transport=t) == 0
+    assert json.loads(capsys.readouterr().out)["data"]["released"] == shown
+    assert c.holds()["scoped_holds"] == {} and len(calls) == 1
 
 
 def test_cooldown_expiry_and_no_automatic_retry(tmp_path):
@@ -637,9 +738,8 @@ def test_action_preflight_cannot_overwrite_concurrent_transport_hold(tmp_path, r
     assert result["status"] in {"denied", "failed"}
     state = Coordinator(root).load("github-com-rate")
     if rate_response == "policy":
-        assert state["policy_hold"] is True
-    else:
-        assert state["not_before"] > __import__("time").time()
+        assert "GET /synthetic-policy" in state["scoped_holds"]
+    assert state["not_before"] > __import__("time").time()
     assert not any("--method" in command for command in commands)
     assert not list(root.glob("action-*.json"))
 

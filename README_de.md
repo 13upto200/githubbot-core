@@ -319,5 +319,13 @@ gesperrt. Die Garantie gilt für kooperierende Prozesse mit gemeinsamem lokalem
 Zustand, nicht für mehrere Hosts. Einzelheiten und Wiederaufnahmegrenzen stehen
 im [Koordinationsvertrag](docs/TRANSPORT_COORDINATION.md).
 
+Ein einzelnes, nicht ratenbedingtes HTTP 403 sperrt nur das abgelehnte
+Anfrageziel (Methode und Pfad) und löst 60 Sekunden Abkühlung aus; ein 403 auf
+einem zweiten Ziel oder ohne ableitbares Ziel sperrt alle Anfragen des Hosts.
+`githubbot-core hold` zeigt die gesperrten Ziele und eine `hold_sha256`;
+`githubbot-core hold --apply --reason TEXT --expect-hold <hold_sha256>` gibt genau
+die geprüften HOLDs offline frei und protokolliert die Begründung in
+`hold-releases.jsonl` im Koordinationsverzeichnis.
+
 
 Nur eine finale HTTP-2xx-Antwort kann einen erfolgreichen Transportaufruf abschließen. Eine isolierte 1xx-/3xx-Antwort erhält auch bei CLI-Exitcode null den Unsicherheitsmarker und sperrt Folgeanfragen. Der Core folgt keinem Redirect und wiederholt keinen Request. Die Redirect-Verarbeitung liegt bei GitHub CLI; dessen `--include` gibt die finale Antwort aus. Eindeutige Client-Ablehnungen und Rate-/Policy-HOLDs bleiben getrennt behandelt; 5xx, Zeitüberschreitungen und mehrdeutige Ausgänge bleiben gesperrt. Eine 2xx-Transportantwort ersetzt keine aktionsspezifische Ergebnisprüfung.
