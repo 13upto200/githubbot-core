@@ -318,5 +318,12 @@ This covers cooperating processes sharing one local state root, not multiple
 hosts. See [transport coordination](docs/TRANSPORT_COORDINATION.md) for recovery
 limits, local-state requirements and deliberate deduplication behavior.
 
+A single non-rate HTTP 403 holds only the refused request target (method and
+path) plus a 60-second cooldown; a 403 on a second target, or one without a
+derivable target, holds every request on the host. `githubbot-core hold` shows
+the held targets and a `hold_sha256`; `githubbot-core hold --apply --reason TEXT
+--expect-hold <hold_sha256>` releases exactly the inspected HOLDs offline and
+appends the reason to `hold-releases.jsonl` in the coordination directory.
+
 
 Only a final HTTP 2xx response can complete a successful transport request. An isolated 1xx or 3xx response (even with CLI exit code zero) preserves the uncertainty marker and blocks subsequent requests; the core does not follow or retry redirects. GitHub CLI owns HTTP redirect handling and its `--include` output contains the final response. Definitive client rejections and rate/policy HOLDs retain their separate handling; 5xx, timeouts and ambiguous outcomes stay blocked. A 2xx transport response does not replace action-specific semantic readbacks.

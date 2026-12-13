@@ -18,6 +18,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), [Semantic Vers
 
 ### Geändert / Changed
 
+- Policy HOLD eng gefasst (T-20261212-784798790): Ein einzelnes, nicht ratenbedingtes HTTP 403 sperrt nur noch sein Anfrageziel (`METHOD /pfad`) plus 60 Sekunden
+  Abkühlung, statt alle Schreibaktionen des Hosts dauerhaft anzuhalten. Ein 403 auf einem zweiten Ziel oder ohne ableitbares Ziel bleibt der host-weite policy HOLD.
+  Ein 403 mit `Retry-After`-Header gilt als sekundäres Ratenlimit (Abkühlung). Neu: `githubbot-core hold` zeigt die HOLDs samt `hold_sha256`;
+  `hold --apply --reason TEXT --expect-hold <sha>` gibt genau den geprüften Stand offline frei und protokolliert vorher in `hold-releases.jsonl`.
+  `actions.rerun` sendet für dynamische, von GitHub verwaltete Läufe (`event: dynamic`, z. B. CodeQL-Standardeinrichtung) keinen Request mehr. / A single non-rate
+  403 now holds only its request target plus a 60-second cooldown; a 403 on a second target (or without a derivable target) stays the host-wide policy HOLD. A 403
+  with `Retry-After` counts as a secondary rate limit. New `githubbot-core hold` shows HOLDs with a digest and releases exactly the inspected state offline, logged
+  first to `hold-releases.jsonl`. `actions.rerun` no longer sends re-runs of dynamic GitHub-managed runs.
 - Merge-Weg gehärtet (T-20261212-862269793): Neuer Schalter `multi_bot.policy.write_exclude_repos` (`owner/repo` oder `*/repo`, Standard `[]`) sperrt jede
   repo-gebundene Schreibaktion auf diese Repositories (`pr.merge`, `pr.ready`, `pr.review`, Kommentare, Labels, Pushs) im Owner-Gate, schon in der Vorschau mit
   Grund; eine ungültige Liste sperrt alle Schreibaktionen. Neuer Schalter `multi_bot.policy.merge_requires_checks` (Standard `true`): `pr.merge` verlangt am exakten
