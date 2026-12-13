@@ -1103,7 +1103,12 @@ def merge_world(state):
         endpoint = cmd[-1]
         if endpoint == f"repos/{REPO}/pulls/7":
             return reply(500) if state["pull"] is None else reply(body=json.dumps(state["pull"]))
-        bodies = {"user": {"login": "example-bot"}, f"repos/{REPO}": {"full_name": REPO, "default_branch": "main"}}
+        bodies = {
+            "user": {"login": "example-bot"},
+            f"repos/{REPO}": {"full_name": REPO, "default_branch": "main"},
+            f"repos/{REPO}/commits/{SHA}/check-runs?per_page=1": {"total_count": 1},
+            f"repos/{REPO}/commits/{SHA}/status": {"total_count": 0},
+        }
         return reply(body=json.dumps(bodies[endpoint] if endpoint in bodies else []))
 
     return calls, run

@@ -23,6 +23,14 @@ normalized case-insensitively; wildcards, URLs, paths, encoded names and duplica
 are invalid. Actor changes require explicit configuration and a new preview;
 they do not widen the owner scope. The Core never changes credentials or accounts.
 
+Within the bound owners, `multi_bot.policy.write_exclude_repos` (`owner/repo` or
+`*/repo`, e.g. `*/.github`) refuses every repository-bound write to those
+repositories, including `pr.merge`, `pr.ready` and `pr.review`, in the same gate
+as the owner check and already in the preview. An invalid list refuses every
+write. `multi_bot.policy.merge_requires_checks` (default `true`) refuses
+`pr.merge` when no check run or commit status exists at the exact head: GitHub
+reports such a pull request as `clean` when no branch protection requires checks.
+
 The same central checks protect preview and direct `actions.apply`, including
 calls from the installed CLI or a starter without a wrapper. Every executor
 effect first verifies the configured actor and canonical repository identity.

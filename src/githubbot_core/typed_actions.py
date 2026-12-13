@@ -269,6 +269,10 @@ def exec_merge(transport, params: dict, config: dict):
     stop = stop_gate.hold_reason(transport, repo, number, config, pull)
     if stop:
         return None, stop
+    if _policy(config)["merge_requires_checks"]:
+        missing = _checks_missing(transport, repo, params["sha"])
+        if missing:
+            return None, missing
     body = {"sha": params["sha"], "merge_method": params.get("method", "merge")}
     _, error = transport.request("PUT", f"repos/{repo}/pulls/{number}/merge", body)
     if error:
@@ -280,6 +284,22 @@ def exec_merge(transport, params: dict, config: dict):
     if not commit_sha:
         return None, "merge not confirmed by readback"
     return {"readback": {"merged": True, "merge_commit_sha": commit_sha}}, None
+
+
+def _checks_missing(transport, repo: str, sha: str) -> Optional[str]:
+    """GitHub reports a pull request without any check as 'clean' when no branch protection
+    requires one (T-20261212-862269793). Whether existing checks passed stays with 'clean'."""
+    runs, runs_error = transport.get(f"repos/{repo}/commits/{sha}/check-runs?per_page=1")
+    status, status_error = transport.get(f"repos/{repo}/commits/{sha}/status")
+    counts = [data.get("total_count") if isinstance(data, dict) else None for data in (runs, status)]
+    if runs_error or status_error or any(type(count) is not int or count < 0 for count in counts):
+        return "checks at the exact head unreadable; refusing to merge"
+    if sum(counts) == 0:
+        return (
+            "no check ran at the exact head; a pull request without checks is not clean "
+            "(multi_bot.policy.merge_requires_checks)"
+        )
+    return None
 
 
 READY_MUTATION = (

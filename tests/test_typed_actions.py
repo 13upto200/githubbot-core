@@ -90,11 +90,19 @@ class TokenTransport(Transport):
         return self.get(endpoint)
 
 
+def checks(runs=1, statuses=0, sha=SHA):
+    return {
+        f"repos/{REPO}/commits/{sha}/check-runs?per_page=1": {"total_count": runs},
+        f"repos/{REPO}/commits/{sha}/status": {"total_count": statuses},
+    }
+
+
 def base_gets(**pull_overrides):
     return {
         f"repos/{REPO}": {"default_branch": "main", "full_name": REPO},
         "user": {"login": "example-bot"},
         f"repos/{REPO}/pulls/7": [pull(**pull_overrides), pull(merged=True, merge_commit_sha=OTHER)],
+        **checks(),
     }
 
 
@@ -140,6 +148,64 @@ def test_merge_is_sha_bound_and_read_back():
     receipt = result["receipts"][0]
     assert receipt["status"] == "applied" and receipt["readback"]["merge_commit_sha"] == OTHER
     assert transport.writes == [("PUT", f"repos/{REPO}/pulls/7/merge", {"sha": SHA, "merge_method": "merge"})]
+
+
+EXCLUDABLE = [
+    merge_action(),
+    Action("pr.ready", {"repo": REPO, "number": 7, "sha": SHA}),
+    Action("pr.review", {"repo": REPO, "number": 7, "sha": SHA, "event": "APPROVE", "body": "Reviewed."}),
+]
+
+
+@pytest.mark.parametrize("entry", [REPO, REPO.upper(), "*/example-repo", "*/EXAMPLE-REPO"])
+def test_write_exclusions_deny_merge_ready_and_review_in_preview_and_apply(entry):
+    # T-20261212-862269793: exclude_writes/global_exclude_writes must stop pr.merge too.
+    cfg = config(publish_reviews=True, write_exclude_repos=["example-org/other", entry])
+    for action in EXCLUDABLE:
+        reason = actions.preview([action], cfg)["actions"][0]["denied_reason"]
+        assert reason == f"writes to {REPO!r} are excluded by multi_bot.policy.write_exclude_repos", action.kind
+        transport = Transport(base_gets())
+        receipt = actions.apply([action], transport, cfg)["receipts"][0]
+        assert receipt["status"] == "denied" and "write_exclude_repos" in receipt["detail"]
+        assert transport.writes == []
+
+
+def test_write_exclusions_negative_control_other_repositories_still_merge():
+    cfg = config(publish_reviews=True, write_exclude_repos=["example-org/other", "*/.github", "other-org/example-repo"])
+    assert all(actions.denial_reason(action, cfg) is None for action in EXCLUDABLE)
+    receipt = actions.apply([merge_action()], Transport(base_gets()), cfg)["receipts"][0]
+    assert receipt["status"] == "applied"
+
+
+@pytest.mark.parametrize("bad", ["example-repo", "*/", "*/a/b", "", None, "example-org/*"])
+def test_invalid_write_exclusions_refuse_every_write(bad):
+    cfg = config(publish_reviews=True)
+    cfg["multi_bot"]["policy"]["write_exclude_repos"] = [bad] if bad != "" else bad
+    comment = Action("issue.comment", {"repo": REPO, "number": 7, "body": "x"})
+    for action in [*EXCLUDABLE, comment]:
+        assert "multi_bot.policy" in actions.denial_reason(action, cfg), (bad, action.kind)
+
+
+@pytest.mark.parametrize(
+    "runs,statuses,required,status",
+    [(0, 0, True, "failed"), (1, 0, True, "applied"), (0, 2, True, "applied"), (0, 0, False, "applied")],
+)
+def test_merge_requires_a_check_at_the_exact_head(runs, statuses, required, status):
+    # GitHub calls a pull request without any check 'clean' when nothing is required.
+    transport = Transport({**base_gets(), **checks(runs, statuses)})
+    cfg = config() if required else config(merge_requires_checks=False)  # default is on
+    receipt = actions.apply([merge_action()], transport, cfg)["receipts"][0]
+    assert receipt["status"] == status
+    if status == "failed":
+        assert "no check ran at the exact head" in receipt["detail"] and transport.writes == []
+
+
+@pytest.mark.parametrize("missing", list(checks()))
+def test_merge_refuses_unreadable_checks(missing):
+    transport = Transport({k: v for k, v in base_gets().items() if k != missing})
+    receipt = actions.apply([merge_action()], transport, config())["receipts"][0]
+    assert receipt["status"] == "failed" and "checks at the exact head unreadable" in receipt["detail"]
+    assert transport.writes == []
 
 
 def test_merge_refuses_moved_head_unclean_stacked_draft_and_foreign_identity():

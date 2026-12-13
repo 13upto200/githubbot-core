@@ -224,6 +224,16 @@ und ersetzen weder Merge-Opt-in noch Identitätsprüfung.
   `[hold]`, `[wip]`, `wip:`) blockieren `pr.ready` zusätzlich technisch (case-insensitive).
   `draft_auto_ready_exclude_repos` (Liste von `owner/repo`, Standard `[]`) nimmt explizit
   freigabepflichtige Repositories vollständig von `pr.ready` aus.
+- `write_exclude_repos` (Liste von `owner/repo` oder `*/repo`, Standard `[]`): Für diese
+  Repositories lehnt der Core jede repo-gebundene Schreibaktion ab (`pr.merge`, `pr.ready`,
+  `pr.review`, Kommentare, Labels, Pushs …), im selben Gate wie die Owner-Prüfung und schon in
+  der Vorschau mit Grund. `*/.github` sperrt die Org-Profile aller Owner. Hier gehören die
+  Einträge aus `exclude_writes`/`global_exclude_writes` hinein; eine ungültige Liste sperrt alle
+  Schreibaktionen.
+- `merge_requires_checks` (bool, Standard `true`): `pr.merge` verlangt am exakten Head mindestens
+  einen Check-Lauf oder Commit-Status. GitHub meldet einen PR ganz ohne Checks als `clean`, wenn
+  kein Branch-Schutz Checks verlangt; ohne Check lehnt der Core den Merge mit Grund ab, ohne zu
+  schreiben. Ob vorhandene Checks grün sind, prüft weiterhin `mergeable_state == clean`.
 - `stop_release_accounts` (Liste von Kontonamen, Standard `[]`): Ein Konto aus dieser Liste kann mit
   einem späteren ausdrücklichen Aufhebungskommentar jeden STOPP aufheben, z. B. das Konto der
   Eigentümerin oder des Eigentümers. Ohne Eintrag hebt nur das stoppende Konto selbst auf.
