@@ -18,6 +18,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), [Semantic Vers
 
 ### Geändert / Changed
 
+- Policy HOLD eng gefasst (T-20261212-784798790): Ein einzelnes, nicht ratenbedingtes HTTP 403 sperrt nur noch sein Anfrageziel (`METHOD /pfad`) plus 60 Sekunden
+  Abkühlung, statt alle Schreibaktionen des Hosts dauerhaft anzuhalten. Ein 403 auf einem zweiten Ziel oder ohne ableitbares Ziel bleibt der host-weite policy HOLD.
+  Ein 403 mit `Retry-After`-Header gilt als sekundäres Ratenlimit (Abkühlung). Neu: `githubbot-core hold` zeigt die HOLDs samt `hold_sha256`;
+  `hold --apply --reason TEXT --expect-hold <sha>` gibt genau den geprüften Stand offline frei und protokolliert vorher in `hold-releases.jsonl`.
+  `actions.rerun` sendet für dynamische, von GitHub verwaltete Läufe (`event: dynamic`, z. B. CodeQL-Standardeinrichtung) keinen Request mehr. / A single non-rate
+  403 now holds only its request target plus a 60-second cooldown; a 403 on a second target (or without a derivable target) stays the host-wide policy HOLD. A 403
+  with `Retry-After` counts as a secondary rate limit. New `githubbot-core hold` shows HOLDs with a digest and releases exactly the inspected state offline, logged
+  first to `hold-releases.jsonl`. `actions.rerun` no longer sends re-runs of dynamic GitHub-managed runs.
 - STOPP-Gate, Zeilenanfang erweitert: Vor einem großgeschriebenen `STOP`/`HOLD` am Zeilenanfang darf jetzt beliebige Dekoration aus Nicht-Buchstaben und Nicht-Ziffern stehen
   (Emoji wie `🛑 HOLD`, `⛔ STOP: CI rot`, Gedankenstriche, `!!!`, `->`), höchstens ein Aufzählungszeichen (`1.`, `12)`, `a)`) und höchstens ein Aufgabenkästchen (`- [x] STOP`).
   Kein Stopp bleiben Marker nach Anführungszeichen, `(`, Backtick, `~` und `>` (Zitat) sowie HTML (`<b>STOP</b>`), außerdem `ab) STOP`, `Ergebnis: STOP`, `STOPPED`, `STOP.MULTI-BOT`.

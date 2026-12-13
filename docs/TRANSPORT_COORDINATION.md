@@ -36,15 +36,41 @@ page, with validated GitHub API links and no partial result on failure. Body,
 error and an immutable header snapshot belong to one response; a concurrent
 read on the same transport cannot replace another response's pagination link.
 
-HTTP 429, remaining=0 on 403, or recognized CLI rate/secondary/abuse errors record
-a persistent cooldown. Retry-After (seconds or HTTP date) and reset epoch are
-respected with at least 60 seconds of conservative waiting. Invalid rate metadata
-and non-rate 403 become persistent operator HOLD. This is not proof that every
-403 is a rate error. Response bodies are not searched for rate keywords. Raw
-errors/tokens are not persisted by the coordinator. Unbound metadata errors do
-not trigger account fallback. There is no automatic account switch in Core.
-An expired cooldown permits a new explicitly requested operation; it does not
-replay a previous write. No automatic policy-HOLD reset is provided in this unit.
+HTTP 429, remaining=0 or a Retry-After header on 403, or recognized CLI
+rate/secondary/abuse errors record a persistent cooldown. Retry-After (seconds or
+HTTP date) and reset epoch are respected with at least 60 seconds of conservative
+waiting. Invalid rate metadata becomes the persistent host-wide policy HOLD.
+Response bodies are not searched for rate keywords. Raw errors/tokens are not
+persisted by the coordinator. Unbound metadata errors do not trigger account
+fallback. There is no automatic account switch in Core. An expired cooldown
+permits a new explicitly requested operation; it does not replay a previous write.
+
+### Scoped policy HOLD (T-20261212-784798790)
+
+A non-rate 403 refuses one request: GitHub answered it with the rate budget left
+and without a secondary-limit signal. The transport therefore records a *scoped*
+policy HOLD for exactly that request target, `METHOD /path` without query (for
+example `POST /repos/o/r/actions/runs/1/rerun`), plus the conservative 60-second
+cooldown for all requests. That target is never sent again until an operator
+releases it; other targets continue after the cooldown. The scope is derived from
+the request arguments; if it cannot be derived, the 403 becomes the host-wide
+policy HOLD as before. A 403 on a second target while any target is held also
+becomes the host-wide policy HOLD: two refusals are no longer a single-action
+rejection and may mean an account, token or abuse measure. In the worst case
+(the account is blocked) at most two requests reach GitHub, one minute apart, and
+the action journal still prevents repeating the refused write.
+
+Policy HOLDs are released only explicitly and offline: `githubbot-core hold`
+(`Coordinator.holds()`) shows the host-wide flag, the held targets and a
+`hold_sha256` over both. `githubbot-core hold --apply --reason TEXT --expect-hold
+<hold_sha256>` (`Coordinator.release_holds()`) takes transport -> rate-state
+locks, refuses when the HOLD set differs from the inspected digest (a HOLD that
+appeared after the inspection is never released unseen), appends and fsyncs a
+`githubbot-core.hold-release/v1` record (time, OS user@host, reason, released
+HOLDs) to `hold-releases.jsonl` in the coordination directory, and only then
+removes the policy flags and reads the state back. Cooldowns, request markers and
+action journals are untouched; nothing is sent or retried. Without a written
+record nothing is released.
 
 ## Durable request uncertainty
 
@@ -96,8 +122,8 @@ transport -> rate-state locks this persists and verifies policy HOLD before
 consuming that exact marker. It performs no network request and does **not**
 permit further requests. A wrong ID, failed write or unreadable state preserves
 HOLD; no automatic deletion, TTL reset or fallback account is used. Releasing a
-policy HOLD requires a separate reviewed operator decision; this unit provides
-no automatic unblock API. If storage remains unwritable, requests remain blocked,
+policy HOLD requires a separate reviewed operator decision through the logged
+`hold` release above; there is no automatic unblock. If storage remains unwritable, requests remain blocked,
 and the storage/authority problem must be repaired before recovery can complete.
 This is a durability prerequisite, not a claim that recovery is impossible.
 
@@ -156,5 +182,11 @@ Abkühlung überführt; die Wirkungsunsicherheit des Schreibzugriffs bleibt im
 Journal, bis der Ziel-Readback sie als eingetreten oder (beim Merge) als
 ausgeblieben belegt. Für andere Aktionen bleibt eine gesonderte geprüfte
 Wiederaufnahme erforderlich. Rate-HOLD erlaubt keinen Kontowechsel zur Umgehung.
+Ein einzelnes, nicht ratenbedingtes HTTP 403 sperrt nur sein Anfrageziel
+(Methode und Pfad) plus 60 Sekunden Abkühlung; ein 403 auf einem zweiten Ziel oder
+ohne ableitbares Ziel sperrt den ganzen Host. Freigegeben wird nur offline mit
+`githubbot-core hold --apply --reason TEXT --expect-hold <hold_sha256>`: gebunden
+an den geprüften HOLD-Stand und erst nach dem Protokolleintrag in
+`hold-releases.jsonl`.
 Mehrhostbetrieb, privater Wrapper-Anschluss und Runtime-Rollout bleiben getrennte
 Aufgaben. Diese Sourceänderung installiert oder veröffentlicht nichts.

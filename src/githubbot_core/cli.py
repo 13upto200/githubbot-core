@@ -325,6 +325,39 @@ def cmd_act(args, config, transport) -> int:
     return _plan_output(args, "act", plan, config, transport, {"kind": args.kind})
 
 
+def cmd_hold(args, config, transport) -> int:
+    """Show the policy HOLDs of this host, or release exactly the inspected set with a logged reason."""
+    import getpass
+    import platform
+
+    from .coordination import Coordinator, Hold
+
+    coordinator = getattr(transport, "coordinator", None) or Coordinator()
+    try:
+        if not args.apply:
+            view = coordinator.holds()
+            held = (["host-wide policy HOLD"] if view["policy_hold"] else []) + sorted(view["scoped_holds"])
+            text = "\n".join(f"held: {item}" for item in held) or "no policy HOLD"
+            text += f"\nhold_sha256 {view['hold_sha256']} -- nothing released; after inspection rerun with "
+            text += "--apply --reason TEXT --expect-hold <hold_sha256>"
+            _emit(args, "hold", True, "read", view, [], text)
+            return EXIT_OK
+        if not args.reason or not args.expect_hold:
+            _emit(args, "hold", False, "apply", None, ["--apply needs --reason and --expect-hold"])
+            return EXIT_USAGE
+        try:
+            actor = f"{getpass.getuser()}@{platform.node()}"
+        except Exception:
+            actor = f"unknown@{platform.node()}"
+        record = coordinator.release_holds(args.expect_hold, args.reason, actor)
+    except Hold as exc:
+        _emit(args, "hold", False, "apply" if args.apply else "read", None, [str(exc)])
+        return EXIT_RUNTIME
+    text = f"released {record['released']['hold_sha256']}; logged to {coordinator.root / 'hold-releases.jsonl'}"
+    _emit(args, "hold", True, "apply", record, [], text)
+    return EXIT_OK
+
+
 def cmd_gate_scaffold(args, config, transport) -> int:
     names = gate_names(args.namespace)
     package = resources.files("githubbot_core")
@@ -437,6 +470,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reason", default="")
     add_apply_flags(p)
     p.set_defaults(func=cmd_act)
+
+    p = sub.add_parser("hold", help="show this host's GitHub policy HOLDs; release them with a logged reason")
+    p.add_argument("--apply", action="store_true", help="release exactly the inspected HOLDs (default: show only)")
+    p.add_argument("--reason", help="operator reason, written to the release log")
+    p.add_argument("--expect-hold", help="hold_sha256 of the inspected HOLD state")
+    p.set_defaults(func=cmd_hold)
 
     p = sub.add_parser("gate-scaffold", help="copy the review-gate workflow and verifier into a repository")
     p.add_argument("--dest", required=True, help="root of the target repository checkout")

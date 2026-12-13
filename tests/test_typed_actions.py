@@ -368,6 +368,24 @@ def test_rerun_refuses_fork_runs_other_heads_and_running_runs():
     assert transport.writes == [("POST", f"repos/{REPO}/actions/runs/5/rerun", None)]
 
 
+def test_rerun_never_sends_a_dynamic_run():
+    # GitHub-managed runs (code scanning default setup) answer a re-run with 403 (T-20261212-784798790).
+    run = {
+        "head_sha": SHA,
+        "status": "completed",
+        "conclusion": "failure",
+        "event": "dynamic",
+        "path": "dynamic/github-code-scanning/codeql",
+        "head_repository": {"full_name": REPO},
+    }
+    for failed_only in (False, True):
+        action = Action("actions.rerun", {"repo": REPO, "run_id": 5, "sha": SHA, "failed_only": failed_only})
+        transport = Transport({f"repos/{REPO}/actions/runs/5": run})
+        receipt = actions.apply([action], transport, config())["receipts"][0]
+        assert receipt["status"] == "failed" and "dynamic" in receipt["detail"]
+        assert transport.writes == []
+
+
 def test_rerun_failed_only_uses_the_failed_jobs_endpoint():
     run = {"head_sha": SHA, "status": "completed", "conclusion": "failure", "head_repository": {"full_name": REPO}}
     action = Action("actions.rerun", {"repo": REPO, "run_id": 5, "sha": SHA, "failed_only": True})
