@@ -178,6 +178,8 @@ class Transport:
         if endpoint.startswith(f"repos/{REPO}/compare/"):
             old, new = endpoint.rsplit("/", 1)[1].split("...")
             return {"status": "ahead" if newer(old, new) else "behind"}, None
+        if endpoint.startswith(f"repos/{REPO}/commits/{SHA}/"):
+            return {"total_count": 1}, None
         return None, f"404 {endpoint}"
 
     def get_paginated(self, endpoint):

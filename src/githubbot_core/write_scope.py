@@ -89,9 +89,25 @@ def denial(kind, params, config):
         repo = target(kind, params)
         if repo.split("/")[0] not in owners:
             return "write owner is outside permissions.write_owners"
+        excluded = _excluded(repo, config)
+        if excluded:
+            return excluded
         actor(config)
     except (ValueError, AttributeError) as exc:
         return str(exc)
+    return None
+
+
+def _excluded(repo, config):
+    """Instance deny list in the owner gate; an invalid policy refuses every write (fail-closed)."""
+    from .multibot import policy_settings
+
+    try:
+        listed = policy_settings((config.get("multi_bot") or {}).get("policy"))["write_exclude_repos"]
+    except ValueError as exc:
+        return f"multi_bot.policy invalid: {exc}"
+    if repo in listed or "*/" + repo.split("/")[1] in listed:
+        return f"writes to {repo!r} are excluded by multi_bot.policy.write_exclude_repos"
     return None
 
 

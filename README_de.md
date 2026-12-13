@@ -18,6 +18,15 @@ Codierung oder normalisierte Duplikate. Groß-/Kleinschreibung wird normalisiert
 Ein ausdrücklich konfigurierter Kontowechsel erweitert den Ownerscope nicht und
 benötigt eine neue Vorschau. Der Core wechselt selbst keine Zugangsdaten.
 
+Innerhalb der gebundenen Owner sperrt `multi_bot.policy.write_exclude_repos`
+(`owner/repo` oder `*/repo`, z. B. `*/.github`) jede repo-gebundene Schreibaktion
+auf diese Repositories, auch `pr.merge`, `pr.ready` und `pr.review`, im selben
+Gate wie die Owner-Prüfung und schon in der Vorschau. Eine ungültige Liste sperrt
+alle Schreibaktionen. `multi_bot.policy.merge_requires_checks` (Standard `true`)
+lehnt `pr.merge` ab, wenn am exakten Head kein Check-Lauf und kein Commit-Status
+existiert: GitHub meldet einen solchen PR als `clean`, wenn kein Branch-Schutz
+Checks verlangt.
+
 Die zentrale Prüfung gilt auch für direkte CLI-/Starter-/Python-Applyaufrufe ohne
 Wrapper. Vor jeder Executorwirkung werden erwartetes Konto und tatsächliche
 Repositoryidentität geprüft. Ownerceiling und Konto sind im Planhash gebunden;

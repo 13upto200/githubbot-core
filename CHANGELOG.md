@@ -26,6 +26,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), [Semantic Vers
   403 now holds only its request target plus a 60-second cooldown; a 403 on a second target (or without a derivable target) stays the host-wide policy HOLD. A 403
   with `Retry-After` counts as a secondary rate limit. New `githubbot-core hold` shows HOLDs with a digest and releases exactly the inspected state offline, logged
   first to `hold-releases.jsonl`. `actions.rerun` no longer sends re-runs of dynamic GitHub-managed runs.
+- Merge-Weg gehärtet (T-20261212-862269793): Neuer Schalter `multi_bot.policy.write_exclude_repos` (`owner/repo` oder `*/repo`, Standard `[]`) sperrt jede
+  repo-gebundene Schreibaktion auf diese Repositories (`pr.merge`, `pr.ready`, `pr.review`, Kommentare, Labels, Pushs) im Owner-Gate, schon in der Vorschau mit
+  Grund; eine ungültige Liste sperrt alle Schreibaktionen. Neuer Schalter `multi_bot.policy.merge_requires_checks` (Standard `true`): `pr.merge` verlangt am exakten
+  Head mindestens einen Check-Lauf oder Commit-Status, sonst Ablehnung ohne Schreibzugriff. **Verhaltensänderung:** Repositories ganz ohne CI werden nicht mehr
+  gemergt, bis der Schalter aus ist. / New `multi_bot.policy.write_exclude_repos` refuses every repository-bound write to the listed repositories in the owner gate
+  (also in preview); an invalid list refuses all writes. New `multi_bot.policy.merge_requires_checks` (default on): `pr.merge` needs at least one check run or
+  commit status at the exact head. **Behaviour change:** repositories without any CI are no longer merged unless the switch is turned off.
 - STOPP-Gate, Zeilenanfang erweitert: Vor einem großgeschriebenen `STOP`/`HOLD` am Zeilenanfang darf jetzt beliebige Dekoration aus Nicht-Buchstaben und Nicht-Ziffern stehen
   (Emoji wie `🛑 HOLD`, `⛔ STOP: CI rot`, Gedankenstriche, `!!!`, `->`), höchstens ein Aufzählungszeichen (`1.`, `12)`, `a)`) und höchstens ein Aufgabenkästchen (`- [x] STOP`).
   Kein Stopp bleiben Marker nach Anführungszeichen, `(`, Backtick, `~` und `>` (Zitat) sowie HTML (`<b>STOP</b>`), außerdem `ab) STOP`, `Ergebnis: STOP`, `STOPPED`, `STOP.MULTI-BOT`.

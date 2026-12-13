@@ -31,6 +31,8 @@
         "wip:"
       ],
       "draft_auto_ready_exclude_repos": [],
+      "write_exclude_repos": [],
+      "merge_requires_checks": true,
       "trigger_missing_ci": false,
       "publish_reviews": false,
       "open_fix_prs": false

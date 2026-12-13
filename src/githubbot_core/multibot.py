@@ -85,6 +85,8 @@ POLICY_DEFAULTS = {
     "draft_auto_ready_hold_labels": list(DEFAULT_DRAFT_HOLD_LABELS),
     "draft_auto_ready_hold_title_signals": list(DEFAULT_DRAFT_HOLD_TITLE_SIGNALS),
     "draft_auto_ready_exclude_repos": [],
+    "write_exclude_repos": [],  # owner/repo or */repo: no repository-bound write at all (owner gate)
+    "merge_requires_checks": True,  # pr.merge needs at least one check run or status at the exact head
     "stop_release_accounts": [],  # accounts (besides the stopping one) whose release comment lifts any stop
     "trigger_missing_ci": False,
     "publish_reviews": False,
@@ -133,7 +135,19 @@ def policy_settings(raw):
         policy["draft_auto_ready_exclude_repos"] = [repository(repo) for repo in exclude_repos]
     except ValueError as exc:
         raise ValueError("multi_bot.policy.draft_auto_ready_exclude_repos entries must be owner/repository") from exc
+    write_excluded = _string_list(policy["write_exclude_repos"], "write_exclude_repos")
+    try:
+        # "*/name" excludes that repository name under every owner (e.g. "*/.github" org profiles).
+        policy["write_exclude_repos"] = [
+            "*" + repository("x" + repo[1:])[1:] if repo.startswith("*/") else repository(repo)
+            for repo in write_excluded
+        ]
+    except ValueError as exc:
+        raise ValueError(
+            "multi_bot.policy.write_exclude_repos entries must be owner/repository or */repository"
+        ) from exc
     for key in (
+        "merge_requires_checks",
         "draft_ready_when_mature",
         "trigger_missing_ci",
         "publish_reviews",
