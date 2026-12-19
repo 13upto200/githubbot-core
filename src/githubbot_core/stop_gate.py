@@ -23,8 +23,8 @@ stop holds
 
 * a release line by the same account or by one of ``multi_bot.policy.stop_release_accounts``.
   The line must consist of the formula alone (``STOPP aufgehoben``, ``STOP lifted``,
-  ``Merge freigegeben``, ``cleared to merge``; markdown emphasis and a final ``.``/``!``
-  are tolerated). Questions, negations or extra words (including colon explanations such as
+  ``Merge freigegeben``, ``cleared to merge``; markdown emphasis, one leading check mark
+  (``✅``, ``✔``, ``☑``) and a final ``.``/``!`` are tolerated). Questions, negations or extra words (including colon explanations such as
   ``FREIGABE: ...``) on that line never count, nor do
   blockquote lines (``> ...``, as a quote-reply produces) or lines inside code fences; or
 * a later APPROVED review by the same account on a head that is provably newer than
@@ -44,7 +44,15 @@ from __future__ import annotations
 import re
 from typing import Callable, Iterable, Optional
 
-_NEGATED = re.compile(r"\b(?:kein(?:e[nr]?)?|no|ohne|without)\s+stopp\b", re.IGNORECASE)
+# "kein Stopp" / "kein Merge-Stopp" say there is none. For the merge variant three readings stay a signal, because they
+# are orders: a longer compound ("ohne Merge-Stopp-Aufhebung"), a sentence about lifting or bypassing it ("keinen
+# Merge-Stopp aufheben") and "nicht ohne ...". "NO MERGE STOPP" with a space is two orders and is not negated either.
+_NEGATED = re.compile(
+    r"\b(?:kein(?:e[nr]?)?|no|ohne|without)\s+stopp\b"
+    r"|(?<!nicht )\b(?:kein(?:e[nr]?)?|no|ohne|without)\s+merge-?stopp\b"
+    r"(?!-\w|[^.!?]{0,80}(?:heb|hob|lift|ignor|umg|bypass|entfern))",
+    re.IGNORECASE,
+)
 # "Stopp" as the last part of a hyphenated compound ("Prozess-Stopp") describes a stop and is no signal;
 # "Stopp-Gate" and "Prozess-Stopp-Gate" (Stopp not last) stay signals, and so does "Merge-Stopp"/"Mergestopp":
 # that is an instruction about the merge itself.
@@ -74,6 +82,9 @@ _RELEASE_LINE = re.compile(
     r"|merge\s+freigegeben|cleared\s+to\s+merge)[.!]?",
     re.IGNORECASE,
 )
+# One check mark may lead a release line. Not the marker's decoration run: "❌ STOP lifted", "[ ] STOPP aufgehoben" or
+# "1. STOPP aufgehoben" (a to-do list) say the opposite or nothing.
+_CHECK_MARK = re.compile(r"^[✅✔☑]\ufe0f?")
 _SHORT_SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 # The accepted release formulas as shown in the HOLD reason; a test keeps them in step with _RELEASE_LINE.
 RELEASE_FORMULAS = ("STOPP aufgehoben", "STOP lifted", "Merge freigegeben", "cleared to merge")
@@ -102,7 +113,8 @@ def _release_lines(text: str) -> list[tuple[str, bool, bool]]:
         if raw.startswith(("\t", "    ")) or stripped.startswith(">"):
             result.append((raw, False, False))
             continue
-        line = re.sub(r"\s+", " ", stripped.strip("*_#").strip())
+        line = _CHECK_MARK.sub("", stripped.strip("*_#").strip()).strip().strip("*_#").strip()
+        line = re.sub(r"\s+", " ", line)
         # ">" and backticks are deliberately not stripped: a quote line never fullmatches.
         result.append((raw, bool(_RELEASE_LINE.fullmatch(line)), True))
     return result
