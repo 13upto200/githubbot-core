@@ -569,3 +569,56 @@ def test_decoration_pattern_is_linear_on_long_lines(unit):
         start = time.perf_counter()
         holds(unit * 50_000 + tail)
         assert time.perf_counter() - start < 3, unit
+
+
+# A check mark before the formula releases; anything that may say the opposite (cross, open box, list item) does not.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "✅ STOP lifted",
+        "✔️ STOPP aufgehoben.",
+        "☑ Merge freigegeben",
+        "**✅ STOPP aufgehoben**",
+        "✅ **STOPP aufgehoben**",
+        "Nachmessung grün.\n✅ cleared to merge",
+    ],
+)
+def test_check_mark_before_the_formula_releases(text):
+    assert stop_gate.evaluate([STOP, later(text)], [], []) is None, text
+    assert not holds(text), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "❌ STOP lifted",
+        "🚫 STOPP aufgehoben",
+        "[ ] STOPP aufgehoben",
+        "- [ ] STOPP aufgehoben",
+        "1. STOPP aufgehoben",
+        "✅ STOPP aufgehoben?",
+        "✅ STOPP noch nicht aufgehoben",
+        "✅ ❌ STOPP aufgehoben",
+        "> ✅ STOPP aufgehoben",
+        "✅ `STOPP aufgehoben`",
+    ],
+)
+def test_other_decoration_before_the_formula_does_not_release(text):
+    assert stop_gate.evaluate([STOP, later(text)], [], []), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "kein Merge-Stopp",
+        "Kein Merge-Stopp mehr, sobald die Tests grün sind",
+        "Ab Montag kein Merge-Stopp mehr",
+        "Keinen Merge-Stopp aufheben, bevor die CI grün ist",
+        "Keinen Merge-Stopp übergehen",
+        "Heb bitte keinen Merge-Stopp auf",
+        "Nie ohne Merge-Stopp weitermachen",
+        "Do not proceed without merge-stopp",
+    ],
+)
+def test_a_negated_merge_stop_still_holds(text):
+    assert holds(text), text
