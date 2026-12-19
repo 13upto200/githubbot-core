@@ -44,15 +44,9 @@ from __future__ import annotations
 import re
 from typing import Callable, Iterable, Optional
 
-# "kein Stopp" / "kein Merge-Stopp" say there is none. For the merge variant three readings stay a signal, because they
-# are orders: a longer compound ("ohne Merge-Stopp-Aufhebung"), a sentence about lifting or bypassing it ("keinen
-# Merge-Stopp aufheben") and "nicht ohne ...". "NO MERGE STOPP" with a space is two orders and is not negated either.
-_NEGATED = re.compile(
-    r"\b(?:kein(?:e[nr]?)?|no|ohne|without)\s+stopp\b"
-    r"|(?<!nicht )\b(?:kein(?:e[nr]?)?|no|ohne|without)\s+merge-?stopp\b"
-    r"(?!-\w|[^.!?]{0,80}(?:heb|hob|lift|ignor|umg|bypass|entfern))",
-    re.IGNORECASE,
-)
+# Only the bare word. "kein Merge-Stopp" keeps holding on purpose: "Kein Merge-Stopp mehr, sobald ..." or "Keinen
+# Merge-Stopp aufheben" are orders, and a false hold costs one release line while a missed order costs a merge.
+_NEGATED = re.compile(r"\b(?:kein(?:e[nr]?)?|no|ohne|without)\s+stopp\b", re.IGNORECASE)
 # "Stopp" as the last part of a hyphenated compound ("Prozess-Stopp") describes a stop and is no signal;
 # "Stopp-Gate" and "Prozess-Stopp-Gate" (Stopp not last) stay signals, and so does "Merge-Stopp"/"Mergestopp":
 # that is an instruction about the merge itself.

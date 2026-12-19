@@ -33,10 +33,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), [Semantic Vers
   gemergt, bis der Schalter aus ist. / New `multi_bot.policy.write_exclude_repos` refuses every repository-bound write to the listed repositories in the owner gate
   (also in preview); an invalid list refuses all writes. New `multi_bot.policy.merge_requires_checks` (default on): `pr.merge` needs at least one check run or
   commit status at the exact head. **Behaviour change:** repositories without any CI are no longer merged unless the switch is turned off.
-- STOPP-Gate, zwei Nachträge: Eine Freigabezeile darf mit einem Haken beginnen (`✅ STOP lifted`, `✔`, `☑`); andere Zeichen davor (`❌`, `[ ]`, `1.`) geben weiter nicht frei.
-  `kein Merge-Stopp` und `ohne Mergestopp` halten nicht mehr an; Sätze über das Aufheben oder Umgehen (`Keinen Merge-Stopp aufheben`) und `ohne Merge-Stopp-Aufhebung` halten weiter. /
-  Stop gate, two follow-ups: a release line may start with one check mark (`✅`, `✔`, `☑`), no other decoration. A negated `Merge-Stopp`/`Mergestopp` no longer holds,
-  except in sentences about lifting or bypassing it.
+- STOPP-Gate: Eine Freigabezeile darf mit einem Haken beginnen (`✅ STOP lifted`, `✔`, `☑`); andere Zeichen davor (`❌`, `[ ]`, `1.`) geben weiter nicht frei. /
+  Stop gate: a release line may start with one check mark (`✅`, `✔`, `☑`), no other decoration.
 - STOPP-Gate, Zeilenanfang erweitert: Vor einem großgeschriebenen `STOP`/`HOLD` am Zeilenanfang darf jetzt beliebige Dekoration aus Nicht-Buchstaben und Nicht-Ziffern stehen
   (Emoji wie `🛑 HOLD`, `⛔ STOP: CI rot`, Gedankenstriche, `!!!`, `->`), höchstens ein Aufzählungszeichen (`1.`, `12)`, `a)`) und höchstens ein Aufgabenkästchen (`- [x] STOP`).
   Kein Stopp bleiben Marker nach Anführungszeichen, `(`, Backtick, `~` und `>` (Zitat) sowie HTML (`<b>STOP</b>`), außerdem `ab) STOP`, `Ergebnis: STOP`, `STOPPED`, `STOP.MULTI-BOT`.

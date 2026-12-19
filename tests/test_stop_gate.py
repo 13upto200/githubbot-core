@@ -608,31 +608,17 @@ def test_other_decoration_before_the_formula_does_not_release(text):
 
 
 @pytest.mark.parametrize(
-    "text", ["kein Merge-Stopp", "Es gibt keinen Mergestopp.", "Läuft ohne Mergestopp durch", "no merge-stopp"]
-)
-def test_negated_merge_stop_does_not_hold(text):
-    assert not holds(text), text
-
-
-@pytest.mark.parametrize(
     "text",
     [
+        "kein Merge-Stopp",
+        "Kein Merge-Stopp mehr, sobald die Tests grün sind",
+        "Ab Montag kein Merge-Stopp mehr",
         "Keinen Merge-Stopp aufheben, bevor die CI grün ist",
-        "Kein Merge ohne Merge-Stopp-Aufhebung",
-        "Nicht ohne Merge-Stopp weitermachen",
-        "Kein Merge-Stopp mehr nötig? Doch: Merge-Stopp",
-        "Kein Merge-Stopp, sondern nicht mergen",
-        "NO MERGE STOPP",
-        "Es gibt keinen Grund, den Merge-Stopp zu umgehen",
+        "Keinen Merge-Stopp übergehen",
+        "Heb bitte keinen Merge-Stopp auf",
+        "Nie ohne Merge-Stopp weitermachen",
+        "Do not proceed without merge-stopp",
     ],
 )
-def test_orders_that_mention_a_negated_merge_stop_still_hold(text):
+def test_a_negated_merge_stop_still_holds(text):
     assert holds(text), text
-
-
-def test_negation_pattern_is_linear_on_long_lines():
-    import time
-
-    start = time.perf_counter()
-    holds("kein merge-stopp " * 4000)
-    assert time.perf_counter() - start < 3
