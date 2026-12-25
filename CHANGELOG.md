@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), [Semantic Vers
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-25
+
 ### Hinzugefügt / Added
 
 - `pr.close`: zweiter Integrationsbeweis per Inhaltsgleichheit für Squash- und Neuschreib-Merges. Scheitert der Commit-Beweis (Head im Verlauf des
